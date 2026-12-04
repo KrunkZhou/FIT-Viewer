@@ -379,17 +379,22 @@ export class Metadata {
     const cacheKey = `${key}:${definition?.name}:${extra?.fieldName}`;
     const existing = cache.get(cacheKey);
     if (existing) return existing;
+    const units = first(definition?.units, extra?.units ?? "");
+    const accelerometer = record.definition.message === 165;
+    const calibratedAcceleration =
+      accelerometer && wire.id >= 5 && wire.id <= 7 && units === "g";
     const result = {
       key,
       id: wire.id,
       name: words(definition?.name ?? extra?.fieldName ?? `Field ${wire.id}`),
       type,
       units:
-        first(definition?.units, extra?.units ?? "") === "semicircles"
-          ? "deg"
-          : first(definition?.units, extra?.units ?? ""),
-      semicircles:
-        first(definition?.units, extra?.units ?? "") === "semicircles",
+        calibratedAcceleration || (accelerometer && units === "mG")
+          ? "mg"
+          : units === "semicircles"
+            ? "deg"
+            : units,
+      semicircles: units === "semicircles",
       scale: definition ? first(definition.scale, 1) : (extra?.scale ?? 1),
       offset: definition ? first(definition.offset, 0) : (extra?.offset ?? 0),
       values: {

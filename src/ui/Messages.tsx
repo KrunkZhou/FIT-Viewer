@@ -22,6 +22,7 @@ import { dateInputValue } from "./date-filter";
 import { SingleEntryMessages } from "./SingleEntryMessages";
 import { TableScroll } from "./TableScroll";
 import { PageNumber } from "./PageNumber";
+import { activeMessage, messageQuery } from "./message-navigation";
 import {
   IconButton,
   navigateTabs,
@@ -80,23 +81,13 @@ export function Messages({
     );
   const singletons = messages.filter((m) => m.count === 1 && m.known);
   const separate = messages.filter((m) => m.count !== 1 || !m.known);
-  const active =
-    selected === -1
-      ? -1
-      : (messages.find((m) => m.id === selected)?.id ??
-        separate[0]?.id ??
-        (singletons.length ? -1 : undefined));
+  const active = activeMessage(messages, selected);
   useEffect(() => {
     const pending = pendingTarget.current;
-    setQuery((q) => ({
-      ...q,
-      message: active ?? 0,
-      developer,
-      page: 0,
-      filters: {},
-      timestamp: undefined,
-      target: pending?.message === active ? pending.record : undefined,
-    }));
+    setQuery((q) => messageQuery(q, active, developer, pending));
+    setData(undefined);
+    setError("");
+    if (active === undefined || active === -1) setLoading(false);
     pendingTarget.current = undefined;
   }, [active, developer]);
   useEffect(() => {
@@ -175,7 +166,7 @@ export function Messages({
           aria-orientation="vertical"
           onKeyDown={navigateTabs}
         >
-          {(singletons.length > 0 || selected === -1) && (
+          {singletons.length > 0 && (
             <div
               className="single-entry-navigation"
               data-selected={active === -1}
@@ -276,7 +267,9 @@ export function Messages({
                 : `message-${active}`
           }
         >
-          {active === -1 ? (
+          {active === undefined ? (
+            <p className="viewer-muted empty-table">No matching messages.</p>
+          ) : active === -1 ? (
             <SingleEntryMessages
               client={client}
               summary={summary}
