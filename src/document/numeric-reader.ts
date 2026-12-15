@@ -51,6 +51,17 @@ export class NumericReader {
       const fallback = new Set<string>();
       const fields = this.keys.map((key): ReadField | undefined => {
         const location = locations.get(key);
+        if (
+          !location &&
+          (this.developer ||
+            (!this.document.hasComponent(record.definition, key) &&
+              !(
+                key === "3" &&
+                record.definition.message === 20 &&
+                this.document.mergedHr.size
+              )))
+        )
+          return;
         if (!location && !this.developer) {
           const component = this.component(record, key, locations);
           if (component) return component;

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -140,6 +141,37 @@ export default function ActivityMap({
     [selected],
   );
   const [hiddenRoutes, setHiddenRoutes] = useState<number[]>([]);
+  const selectionRequest = useRef<AbortController | undefined>(undefined);
+  const mapId = data?.playback?.id;
+  useEffect(
+    () => () => selectionRequest.current?.abort(),
+    [client, mapId, active, hiddenRoutes, connectPoints],
+  );
+  const selectSample = useCallback(
+    (route: number, lat: number, lon: number) => {
+      if (mapId === undefined) return;
+      selectionRequest.current?.abort();
+      const controller = (selectionRequest.current = new AbortController());
+      client
+        .request<Position | null>(
+          { kind: "map-nearest", mapId, route, lat, lon },
+          controller.signal,
+        )
+        .then((point) => {
+          if (!controller.signal.aborted)
+            setSelected(point ? { ...point, route } : undefined);
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) setError(error.message);
+        });
+    },
+    [mapId, client],
+  );
+  const selectDot = useCallback(
+    (point: Position & { route: number }) =>
+      selectSample(point.route, point.lat, point.lon),
+    [selectSample],
+  );
   const [hiddenPoints, setHiddenPoints] = useState<number[]>([]);
   const [hovered, setHovered] = useState<Highlight>();
   const [focused, setFocused] = useState<Highlight>();
@@ -408,7 +440,7 @@ export default function ActivityMap({
               />
               <Bounds data={visible} recenter={recenter} />
               {data.tracks.map(
-                (track, route) =>
+                (_, route) =>
                   connectPoints &&
                   routeVisible(route) && (
                     <Polyline
@@ -419,29 +451,20 @@ export default function ActivityMap({
                         weight: 3,
                       }}
                       eventHandlers={{
-                        click: (event) => {
-                          let closest: Position | undefined;
-                          let distance = Infinity;
-                          for (const point of track) {
-                            const next =
-                              (point.lat - event.latlng.lat) ** 2 +
-                              (point.lon - event.latlng.lng) ** 2;
-                            if (next < distance) {
-                              closest = point;
-                              distance = next;
-                            }
-                          }
-                          setSelected(
-                            closest ? { ...closest, route } : undefined,
-                          );
-                        },
+                        click: (event) =>
+                          selectSample(
+                            route,
+                            event.latlng.lat,
+                            event.latlng.lng,
+                          ),
                       }}
                     />
                   ),
               )}
-              {!connectPoints && (
+              {active && !connectPoints && mapId !== undefined && (
                 <MapTrackPoints
-                  tracks={data.tracks}
+                  mapId={mapId}
+                  client={client}
                   hidden={hiddenRoutes}
                   colors={COLORS}
                   highlighted={
@@ -449,7 +472,7 @@ export default function ActivityMap({
                       ? highlighted.index
                       : undefined
                   }
-                  onSelect={setSelected}
+                  onSelect={selectDot}
                 />
               )}
               {currentPosition && routeVisible(currentPosition.route) && (

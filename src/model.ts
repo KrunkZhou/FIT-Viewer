@@ -146,7 +146,6 @@ export interface TablePage {
   page: number;
   size: number;
   selected?: number;
-  options: Record<string, string[]>;
 }
 export interface SingleEntryView {
   entries: { message: MessageInfo; fields: FieldInfo[]; row: TableRow }[];
@@ -200,6 +199,7 @@ export interface ChartData {
 }
 
 export interface ChartDisplay {
+  timeBounds?: [number, number];
   members: string[];
   lines: { sensor: Sensor; members: string[]; points: ChartPoint[] }[];
   points: ChartPoint[];
@@ -211,6 +211,14 @@ export interface Position {
   elevation?: number;
   distance?: number;
   record: number;
+}
+export interface PointViewport {
+  west: number;
+  east: number;
+  south: number;
+  north: number;
+  columns: number;
+  rows: number;
 }
 export interface MapPoint extends Position {
   message?: number;
@@ -267,11 +275,30 @@ export type RequestPayload = (
     }
   | { kind: "summary" }
   | { kind: "table"; query: TableQuery }
+  | {
+      kind: "filter-options";
+      message: number;
+      developer: boolean;
+      field: string;
+    }
   | { kind: "singletons"; developer: boolean }
   | { kind: "sensor-candidates"; developer: boolean }
   | { kind: "chart"; query: ChartQuery }
   | { kind: "map"; dates?: TimeRange }
   | { kind: "map-position"; mapId: number; time: number; routes: number[] }
+  | {
+      kind: "map-nearest";
+      mapId: number;
+      route: number;
+      lat: number;
+      lon: number;
+    }
+  | {
+      kind: "map-viewport";
+      mapId: number;
+      hidden: number[];
+      viewport: PointViewport;
+    }
   | { kind: "diagnostics"; page: number; size: number }
   | { kind: "export"; query: ExportQuery; stream?: WritableStream<Uint8Array> }
   | { kind: "cancel"; target: number }
@@ -287,12 +314,15 @@ export type WorkerResponsePayload =
       result:
         | DocumentSummary
         | TablePage
+        | string[]
         | SingleEntryView
         | DiagnosticPage
         | ChartData
         | Sensor[]
         | MapData
         | MapPlaybackPosition
+        | Position
+        | Position[][]
         | ExportResult
         | null;
     }

@@ -3,6 +3,7 @@ import { chartDisplayKey } from "../document/chart-display";
 import { chartLines, type ChartGroup, type ChartTrace } from "./chart-groups";
 
 export interface PreparedPlot {
+  timeBounds?: [number, number];
   sensor: Sensor;
   traces: ChartTrace[];
   lines: ReturnType<typeof chartLines>;
@@ -58,6 +59,7 @@ export class ChartPlotCache {
           : (lines[0]?.points ?? EMPTY_POINTS));
       if (points.length)
         next.set(group.sensor.key, {
+          timeBounds: prepared?.timeBounds,
           sensor: group.sensor,
           traces,
           lines,

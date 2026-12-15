@@ -60,6 +60,7 @@ import {
   chartTick,
   chartTimeDomain,
   chartTimeTicks,
+  chartZoomKey,
   chartTimeline,
   dayPeriodRange,
   dividerDate,
@@ -81,9 +82,10 @@ import { ChartLineCoverage } from "./chart-tooltip-layout";
 import {
   ChartDetailButton,
   ReferenceValuesButton,
-  ValueFilterButton,
+  YAxisBoundsButton,
   parseReferenceValues,
 } from "./ChartControls";
+import { sharedValueDomain, type ValueBounds } from "./chart-value-domain";
 
 const COLORS = [
   "#176856",
@@ -113,6 +115,8 @@ const Plot = memo(function Plot({
   active,
   width,
   timeScale,
+  yMin,
+  yMax,
   hoverStore,
   onGoToData,
 }: {
@@ -122,7 +126,7 @@ const Plot = memo(function Plot({
   lines: ReturnType<typeof chartLines>;
   color: string;
   references: number[];
-  onZoom: (start: number, end: number) => void;
+  onZoom: (sensor: Sensor, start: number, end: number) => void;
   active: boolean;
   width: number;
   hoverStore: ChartHoverStore;
@@ -132,6 +136,8 @@ const Plot = memo(function Plot({
     ticks: number[];
     timeline: ChartTimeline;
   };
+  yMin?: number;
+  yMax?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -238,7 +244,7 @@ const Plot = memo(function Plot({
               }}
               onMouseUp={() => {
                 if (drag && drag[0] !== drag[1])
-                  onZoom(Math.min(...drag), Math.max(...drag));
+                  onZoom(sensor, Math.min(...drag), Math.max(...drag));
                 setDrag(undefined);
               }}
             >
@@ -283,6 +289,7 @@ const Plot = memo(function Plot({
                 allowDuplicatedCategory={false}
                 domain={timeScale?.domain ?? ["dataMin", "dataMax"]}
                 ticks={timeScale?.ticks}
+                interval={timeScale ? 0 : "preserveEnd"}
                 allowDataOverflow={Boolean(timeScale)}
                 height={timeline.multipleDates ? 46 : 30}
                 minTickGap={24}
@@ -312,7 +319,8 @@ const Plot = memo(function Plot({
                 }}
               />
               <YAxis
-                domain={["auto", "auto"]}
+                domain={[yMin ?? "auto", yMax ?? "auto"]}
+                allowDataOverflow={yMin !== undefined}
                 tick={{ fill: "var(--viewer-muted)", fontSize: 11 }}
                 width={52}
               />
@@ -486,7 +494,8 @@ export default function Charts({
     ),
   );
   const [range, setRange] = useState<{ start?: number; end?: number }>({});
-  const [filter, setFilter] = useState<{ min?: number; max?: number }>({});
+  const [localZoom, setLocalZoom] = useState<Record<string, TimeRange>>({});
+  const [yBounds, setYBounds] = useState<ValueBounds>({});
   const [reference, setReference] = useState("");
   const [width, setWidth] = useState<number>();
   const queryWidth =
@@ -534,6 +543,10 @@ export default function Charts({
     () => (syncTime ? chartTimeDomain(plots, range) : undefined),
     [syncTime, plots, range],
   );
+  const yDomain = useMemo(
+    () => sharedValueDomain(yBounds, plots),
+    [yBounds, plots],
+  );
   const domainStart = domain?.[0];
   const domainEnd = domain?.[1];
   const timeScale = useMemo(() => {
@@ -558,7 +571,8 @@ export default function Charts({
   }, []);
   useEffect(() => {
     setRange({});
-  }, [dates]);
+    setLocalZoom({});
+  }, [dates, developer, client, syncTime]);
   useEffect(() => {
     if (
       !active ||
@@ -572,8 +586,6 @@ export default function Charts({
       width: queryWidth,
       developer,
       detail,
-      ...range,
-      filter,
       dates,
     };
     setInventoryLoading(true);
@@ -590,14 +602,7 @@ export default function Charts({
           client,
           selected,
           !initialized.current,
-          {
-            width: queryWidth,
-            developer,
-            detail,
-            ...range,
-            filter,
-            dates,
-          },
+          options,
           controller.signal,
         );
     request
@@ -679,8 +684,9 @@ export default function Charts({
       width: queryWidth,
       detail,
       developer,
-      ...range,
-      filter,
+      ...(chartZoomKey(group.sensor, syncTime) === undefined
+        ? range
+        : localZoom[group.sensor.key]),
       dates,
     }));
   }, [
@@ -690,7 +696,8 @@ export default function Charts({
     detail,
     developer,
     range,
-    filter,
+    localZoom,
+    syncTime,
     dates,
   ]);
   useEffect(() => {
@@ -698,8 +705,12 @@ export default function Charts({
   }, [loader, queries, active]);
   useEffect(() => () => loader.dispose(), [loader]);
   const zoom = useCallback(
-    (start: number, end: number) => setRange({ start, end }),
-    [],
+    (sensor: Sensor, start: number, end: number) => {
+      const key = chartZoomKey(sensor, syncTime);
+      if (key === undefined) setRange({ start, end });
+      else setLocalZoom((previous) => ({ ...previous, [key]: { start, end } }));
+    },
+    [syncTime],
   );
   const change = (values: string[]) => {
     initialized.current = true;
@@ -807,7 +818,7 @@ export default function Charts({
             />
           </label>
           <ReferenceValuesButton value={reference} onChange={setReference} />
-          <ValueFilterButton value={filter} onChange={setFilter} />
+          <YAxisBoundsButton value={yBounds} onChange={setYBounds} />
           <ChartDetailButton
             value={detail}
             onChange={(next) => {
@@ -823,8 +834,15 @@ export default function Charts({
           <IconButton
             title="Reset zoom"
             tooltip="Reset chart zoom within the selected dates"
-            onClick={() => setRange({})}
-            disabled={range.start === undefined && range.end === undefined}
+            onClick={() => {
+              setRange({});
+              setLocalZoom({});
+            }}
+            disabled={
+              range.start === undefined &&
+              range.end === undefined &&
+              !Object.keys(localZoom).length
+            }
           >
             <ZoomOut size={17} />
           </IconButton>
@@ -870,6 +888,8 @@ export default function Charts({
                   sensor={sensor}
                   points={points}
                   timeScale={sensor.axis === "sample" ? undefined : timeScale}
+                  yMin={yDomain?.[0]}
+                  yMax={yDomain?.[1]}
                   hoverStore={hoverStore}
                   traces={traces}
                   lines={lines}
@@ -886,7 +906,7 @@ export default function Charts({
             )}
             {!loading && !error && selected.length > 0 && !plots.length && (
               <p className="viewer-muted empty-table">
-                No data matches the selected dates and filters.
+                No data matches the selected date or zoom range.
               </p>
             )}
           </div>

@@ -43,9 +43,17 @@ export interface ChartTimeline {
 
 export type ChartTimeDomain = [number, number];
 
+export function chartZoomKey(
+  sensor: Pick<Sensor, "axis" | "key">,
+  synced: boolean,
+) {
+  return synced && sensor.axis !== "sample" ? undefined : sensor.key;
+}
+
 export function chartTimeDomain(
   plots: readonly {
     sensor: Pick<Sensor, "axis">;
+    timeBounds?: readonly [number, number];
     points: readonly ChartPoint[];
   }[],
   zoom: Pick<TimeRange, "start" | "end"> = {},
@@ -54,6 +62,11 @@ export function chartTimeDomain(
   let end = -Infinity;
   for (const plot of plots) {
     if (plot.sensor.axis === "sample") continue;
+    if (plot.timeBounds && plot.timeBounds.every(Number.isFinite)) {
+      start = Math.min(start, plot.timeBounds[0]);
+      end = Math.max(end, plot.timeBounds[1]);
+      continue;
+    }
     for (const point of plot.points) {
       if (!Number.isFinite(point.time)) continue;
       start = Math.min(start, point.time);

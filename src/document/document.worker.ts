@@ -108,6 +108,14 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       case "table":
         result = await current!.table(request.query, job);
         break;
+      case "filter-options":
+        result = await current!.filterOptions(
+          request.message,
+          request.developer,
+          request.field,
+          job,
+        );
+        break;
       case "singletons":
         result = await current!.singletons(request.developer, job);
         break;
@@ -139,18 +147,46 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         break;
       }
       case "map-position":
+      case "map-nearest":
+      case "map-viewport":
         if (
           !mapPlayback ||
           mapPlayback.document !== current ||
           mapPlayback.id !== request.mapId
         )
           throw new Error("The map timeline is no longer active.");
-        result = await mapPlayback.index.position(
-          current!,
-          request.time,
-          request.routes,
-          job,
-        );
+        if (request.kind === "map-viewport") {
+          result = await mapPlayback.index.spatial.viewport(
+            request.viewport,
+            request.hidden,
+            job,
+          );
+        } else if (request.kind === "map-nearest") {
+          const point = await mapPlayback.index.spatial.nearest(
+            request.route,
+            request.lat,
+            request.lon,
+            job,
+          );
+          const record = point && current!.index.records[point.record];
+          const cells =
+            point &&
+            current!.cells(point.record, true, new Set(["78", "2", "5"]));
+          const elevation = cells?.["78"]?.value ?? cells?.["2"]?.value;
+          const distance = cells?.["5"]?.value;
+          result = point && {
+            ...point,
+            time: record?.timestamp,
+            ...(typeof elevation === "number" ? { elevation } : {}),
+            ...(typeof distance === "number" ? { distance } : {}),
+          };
+        } else
+          result = await mapPlayback.index.position(
+            current!,
+            request.time,
+            request.routes,
+            job,
+          );
         break;
       case "diagnostics": {
         const size = Math.min(100, Math.max(1, Math.trunc(request.size) || 50));

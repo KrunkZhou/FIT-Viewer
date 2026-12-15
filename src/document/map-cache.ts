@@ -41,8 +41,7 @@ export class MapCache {
     const map = { data, index };
     entries.set(key, map);
     const size = (entry: PreparedMap) =>
-      entry.index.routes.reduce((total, route) => total + route.count, 0) +
-      entry.data.points.length;
+      entry.index.spatial.count + entry.data.points.length;
     let samples = [...entries.values()].reduce(
       (total, entry) => total + size(entry),
       0,

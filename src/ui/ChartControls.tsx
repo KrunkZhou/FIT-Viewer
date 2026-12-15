@@ -7,11 +7,10 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import type { ChartDetail, ChartQuery } from "../model";
+import type { ChartDetail } from "../model";
+import type { ValueBounds } from "./chart-value-domain";
 import { ControlTooltip } from "./ControlTooltip";
 import { IconButton } from "./controls";
-
-type ValueBounds = NonNullable<ChartQuery["filter"]>;
 
 export function parseReferenceValues(input: string): number[] {
   const values = input
@@ -28,22 +27,18 @@ export function parseValueBounds(
   minimum: string,
   maximum: string,
 ): ValueBounds {
-  const filter: ValueBounds = {};
-  if (minimum.trim()) filter.min = Number(minimum);
-  if (maximum.trim()) filter.max = Number(maximum);
+  const bounds: ValueBounds = {};
+  if (minimum.trim()) bounds.min = Number(minimum);
+  if (maximum.trim()) bounds.max = Number(maximum);
   if (
-    [filter.min, filter.max].some(
+    [bounds.min, bounds.max].some(
       (value) => value !== undefined && !Number.isFinite(value),
     )
   )
     throw new Error("Enter finite minimum and maximum values.");
-  if (
-    filter.min !== undefined &&
-    filter.max !== undefined &&
-    filter.min > filter.max
-  )
-    throw new Error("Minimum must not exceed maximum.");
-  return filter;
+  if ((bounds.min ?? -Number.MAX_VALUE) >= (bounds.max ?? Number.MAX_VALUE))
+    throw new Error("Minimum must be less than maximum.");
+  return bounds;
 }
 
 export function ReferenceValuesButton({
@@ -152,7 +147,7 @@ export function ReferenceValuesButton({
   );
 }
 
-export function ValueFilterButton({
+export function YAxisBoundsButton({
   value,
   onChange,
 }: {
@@ -172,7 +167,7 @@ export function ValueFilterButton({
       }}
     >
       <ControlTooltip
-        content={`Filter readings on every chart by minimum and maximum value. Blank bounds are unrestricted.${active ? ` Current range: ${value.min ?? "unrestricted"} to ${value.max ?? "unrestricted"}.` : ""}`}
+        content={`Set the Y-axis limits for every chart. Clear both limits to restore individual scales.${active ? ` Current range: ${value.min ?? "auto"} to ${value.max ?? "auto"}.` : ""}`}
       >
         <Popover.Trigger asChild>
           <button
@@ -187,7 +182,7 @@ export function ValueFilterButton({
       <Popover.Portal>
         <Popover.Content
           className="viewer-chart-settings-popup"
-          aria-label="Chart value filter"
+          aria-label="Y-axis limits"
           align="end"
           sideOffset={8}
           collisionPadding={12}
@@ -197,10 +192,10 @@ export function ValueFilterButton({
           }}
         >
           <div className="viewer-app-info-title">
-            <h3>Min/Max</h3>
+            <h3>Y-axis limits</h3>
             <Popover.Close asChild>
               <IconButton
-                title="Close value filter"
+                title="Close Y-axis limits"
                 tooltip="Close without applying changes"
               >
                 <X size={16} />

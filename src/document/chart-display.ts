@@ -93,5 +93,16 @@ export async function prepareChartDisplay(
       points: await sorted(points, job),
     });
   }
+  // ChartCache prepares one field or aligned motion family at a time. Preserve
+  // its full-resolution time extent even if downsampling drops a time extreme.
+  for (const plot of display)
+    if (
+      plot.points.length &&
+      plot.lines.every((line) => line.sensor.axis !== "sample") &&
+      Number.isFinite(data.start) &&
+      Number.isFinite(data.end) &&
+      data.start <= data.end
+    )
+      plot.timeBounds = [data.start, data.end];
   return { ...data, display };
 }

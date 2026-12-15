@@ -37,7 +37,7 @@ export class FitDocument {
   readonly mergedHr = new Map<number, number>();
   readonly memo = new Map<number, Record<string, string>>();
   private filterCache = new Map<string, number[]>();
-  private optionCache = new Map<string, Record<string, string[]>>();
+  private optionCache = new Map<string, string[]>();
   private projections = new WeakMap<
     ReadonlySet<string>,
     WeakMap<Definition, ReadonlySet<string> | null>
@@ -120,6 +120,9 @@ export class FitDocument {
     return source === undefined
       ? (this.index.messages.get(message) ?? [])
       : (this.sourceRecords.get(source)?.get(message) ?? []);
+  }
+  hasComponent(definition: Definition, key: string): boolean {
+    return this.componentFields.get(definition)?.has(key) ?? false;
   }
   summary(): DocumentSummary {
     return {
@@ -383,32 +386,6 @@ export class FitDocument {
         if (i % 4096 === 0) await job.yield();
       }
     }
-    const optionKey = `${query.message}:${query.developer}`;
-    let options = this.optionCache.get(optionKey);
-    if (!options) {
-      options = {};
-      const enums = fields.filter(
-        (f) => Object.keys(f.values ?? {}).length && !f.bitmask,
-      );
-      const sets = new Map(enums.map((f) => [f.key, new Set<string>()]));
-      const keys = new Set(sets.keys());
-      if (enums.length)
-        for (let i = 0; i < source.length; i++) {
-          const cells = this.cells(source[i], !query.developer, keys);
-          for (const f of enums)
-            sets
-              .get(f.key)!
-              .add(
-                printValue(
-                  cells[f.key]?.[query.developer ? "raw" : "value"] ?? null,
-                ),
-              );
-          if (i % 512 === 0) await job.yield();
-        }
-      for (const [key, values] of sets)
-        options[key] = Array.from(values).sort();
-      this.optionCache.set(optionKey, options);
-    }
     return {
       message: this.messageInfo.find((m) => m.id === query.message) ?? {
         id: query.message,
@@ -427,8 +404,28 @@ export class FitDocument {
       page,
       size,
       selected,
-      options,
     };
+  }
+  async filterOptions(
+    message: number,
+    developer: boolean,
+    field: string,
+    job = idleJob(),
+  ) {
+    const key = JSON.stringify([message, developer, field]);
+    const cached = this.optionCache.get(key);
+    if (cached) return cached;
+    const values = new Set<string>();
+    const keys = new Set([field]);
+    const records = this.recordIds(message);
+    for (let i = 0; i < records.length; i++) {
+      if (i % 512 === 0) await job.yield();
+      const cell = this.cells(records[i], !developer, keys)[field];
+      values.add(printValue(cell?.[developer ? "raw" : "value"] ?? null));
+    }
+    const options = [...values].sort();
+    this.optionCache.set(key, options);
+    return options;
   }
   async singletons(
     developer: boolean,
@@ -474,6 +471,9 @@ export class FitDocument {
     >();
     const positionTimes = new Map<number, number>();
     const derivedFields = new Map<Definition, Set<string>>();
+    const accumulatedFields = new Map<Definition, WireField[]>();
+    const componentSources = new Set<Definition>();
+    const speedFields = new Map<Definition, WireField>();
     const dynamicComponents = new Set<Definition>();
     const recordBounds = new Map<number, [number, number]>();
     const motionBounds = new Map<number, [number, number]>();
@@ -501,9 +501,23 @@ export class FitDocument {
         selected.add("1");
       }
       const profile = Profile.messages[definition.message];
+      const accumulated: WireField[] = [];
       for (const wire of definition.fields) {
         if (wire.developer !== undefined) continue;
         const field = profile?.fields[wire.id];
+        if (field?.isAccumulated) accumulated.push(wire);
+        if (
+          field?.components?.some(
+            (key) => profile.fields[Number(key)]?.isAccumulated,
+          ) ||
+          field?.subFields.some((sub) => sub.hasComponents)
+        )
+          componentSources.add(definition);
+        if (
+          definition.message === 20 &&
+          (wire.id === 73 || (wire.id === 6 && !speedFields.has(definition)))
+        )
+          speedFields.set(definition, wire);
         if (field?.subFields.some((sub) => sub.hasComponents)) {
           dynamicComponents.add(definition);
           selected.add(String(wire.id));
@@ -525,6 +539,7 @@ export class FitDocument {
           selected.add(String(wire.id));
       }
       const fields = positionFields(definition.message);
+      if (accumulated.length) accumulatedFields.set(definition, accumulated);
       if (!fields) continue;
       [fields.latitude, fields.longitude, fields.timestamp, 254].forEach(
         (id) => {
@@ -632,24 +647,20 @@ export class FitDocument {
         if (typeof sport === "string" || typeof sport === "number")
           this.sports.add(String(sport));
       }
-      const profile = Profile.messages[record.definition.message];
-      const extra: Record<string, RawValue> = {};
-      for (const field of record.definition.fields) {
-        if (field.developer !== undefined) continue;
-        const definition = profile?.fields[field.id];
-        const value = raw[String(field.id)];
-        if (
-          definition?.isAccumulated &&
-          typeof value === "number" &&
-          valid(value, field.type)
-        )
-          accumulators.set(
-            `${record.subfile}:${record.definition.message}:${field.id}`,
-            value,
-          );
+      const accumulated = accumulatedFields.get(record.definition);
+      if (accumulated)
+        for (const field of accumulated) {
+          const value = raw[String(field.id)];
+          if (typeof value === "number" && valid(value, field.type))
+            accumulators.set(
+              `${record.subfile}:${record.definition.message}:${field.id}`,
+              value,
+            );
+        }
+      if (componentSources.has(record.definition)) {
+        const extra = expandComponents(record, raw, accumulators);
+        if (Object.keys(extra).length) this.components.set(id, extra);
       }
-      Object.assign(extra, expandComponents(record, raw, accumulators));
-      if (Object.keys(extra).length) this.components.set(id, extra);
       if (record.definition.message === 132) {
         const cells = this.cells(id);
         const bpm = cells["6"]?.value;
@@ -676,9 +687,7 @@ export class FitDocument {
       }
       if (record.definition.message === 20) {
         const speed = numberValue(raw["73"] ?? raw["6"]);
-        const speedField = record.definition.fields.find(
-          (field) => field.id === (raw["73"] !== undefined ? 73 : 6),
-        );
+        const speedField = speedFields.get(record.definition);
         if (
           speed !== undefined &&
           speedField &&

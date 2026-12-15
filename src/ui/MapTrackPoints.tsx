@@ -1,22 +1,64 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMap } from "react-leaflet";
 import { DomUtil, type LeafletMouseEvent } from "leaflet";
 import type { Position } from "../model";
+import type { DocumentClient } from "../document/client";
 
 export function MapTrackPoints({
-  tracks,
+  client,
+  mapId,
   hidden,
   colors,
   highlighted,
   onSelect,
 }: {
-  tracks: Position[][];
+  client: DocumentClient;
+  mapId: number;
   hidden: number[];
   colors: string[];
   highlighted?: number;
   onSelect: (point: Position & { route: number }) => void;
 }) {
   const map = useMap();
+  const [tracks, setTracks] = useState<Position[][]>([]);
+  useEffect(() => {
+    let controller: AbortController | undefined;
+    const update = () => {
+      controller?.abort();
+      const current = (controller = new AbortController());
+      const bounds = map.getBounds(),
+        size = map.getSize();
+      client
+        .request<Position[][]>(
+          {
+            kind: "map-viewport",
+            mapId,
+            hidden,
+            viewport: {
+              west: bounds.getWest(),
+              east: bounds.getEast(),
+              south: bounds.getSouth(),
+              north: bounds.getNorth(),
+              columns: Math.ceil(size.x / 4),
+              rows: Math.ceil(size.y / 4),
+            },
+          },
+          current.signal,
+        )
+        .then((next) => {
+          if (!current.signal.aborted) setTracks(next);
+        })
+        .catch(() => {
+          if (!current.signal.aborted) setTracks([]);
+        });
+    };
+    map.on("moveend resize", update);
+    update();
+    return () => {
+      controller?.abort();
+      map.off("moveend resize", update);
+    };
+  }, [map, client, mapId, hidden]);
   useEffect(() => {
     const canvas = document.createElement("canvas");
     canvas.className = "viewer-map-route-points leaflet-zoom-hide";
@@ -48,7 +90,7 @@ export function MapTrackPoints({
         const deadline = performance.now() + 8;
         let processed = 0;
         while (route < tracks.length) {
-          if (hidden.includes(route)) {
+          if (hidden.includes(route) || !tracks[route]) {
             route++;
             continue;
           }

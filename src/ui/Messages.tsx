@@ -30,6 +30,58 @@ import {
   savePreference,
 } from "./controls";
 
+function FilterValues({
+  client,
+  message,
+  developer,
+  field,
+  checked,
+  onToggle,
+}: {
+  client: DocumentClient;
+  message: number;
+  developer: boolean;
+  field: string;
+  checked: string[];
+  onToggle: (value: string, checked: boolean) => void;
+}) {
+  const [options, setOptions] = useState<string[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setOptions(undefined);
+    setError("");
+    client
+      .request<string[]>(
+        { kind: "filter-options", message, developer, field },
+        controller.signal,
+      )
+      .then((values) => {
+        if (!controller.signal.aborted) setOptions(values);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(error.message);
+      });
+    return () => controller.abort();
+  }, [client, message, developer, field]);
+  if (error) return <span role="alert">{error}</span>;
+  if (!options) return <span role="status">Loading values...</span>;
+  return (
+    <div className="filter-values">
+      {options.map((value) => (
+        <label key={value}>
+          <input
+            type="checkbox"
+            checked={checked.includes(value)}
+            onChange={(event) => onToggle(value, event.currentTarget.checked)}
+          />
+          {value}
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export function Messages({
   client,
   summary,
@@ -389,61 +441,53 @@ export function Messages({
                                 </Popover.Portal>
                               </Popover.Root>
                             )}
-                            {data.options[field.key]?.length > 0 && (
-                              <Popover.Root>
-                                <Popover.Trigger asChild>
-                                  <IconButton title={`Filter ${field.name}`}>
-                                    <Search size={12} />
-                                  </IconButton>
-                                </Popover.Trigger>
-                                <Popover.Portal>
-                                  <Popover.Content
-                                    className="filter-popup"
-                                    sideOffset={6}
-                                  >
-                                    <div className="filter-values">
-                                      {data.options[field.key].map((value) => (
-                                        <label key={value}>
-                                          <input
-                                            type="checkbox"
-                                            checked={
-                                              query.filters?.[
-                                                field.key
-                                              ]?.includes(value) ?? false
-                                            }
-                                            onChange={(event) =>
-                                              setQuery((q) => ({
-                                                ...q,
-                                                page: 0,
-                                                filters: {
-                                                  ...q.filters,
-                                                  [field.key]: event.target
-                                                    .checked
-                                                    ? [
-                                                        ...(q.filters?.[
-                                                          field.key
-                                                        ] ?? []),
-                                                        value,
-                                                      ]
-                                                    : (
-                                                        q.filters?.[
-                                                          field.key
-                                                        ] ?? []
-                                                      ).filter(
-                                                        (v) => v !== value,
-                                                      ),
-                                                },
-                                              }))
-                                            }
-                                          />
-                                          {value}
-                                        </label>
-                                      ))}
-                                    </div>
-                                  </Popover.Content>
-                                </Popover.Portal>
-                              </Popover.Root>
-                            )}
+                            {!field.bitmask &&
+                              Object.keys(field.values ?? {}).length > 0 && (
+                                <Popover.Root>
+                                  <Popover.Trigger asChild>
+                                    <IconButton title={`Filter ${field.name}`}>
+                                      <Search size={12} />
+                                    </IconButton>
+                                  </Popover.Trigger>
+                                  <Popover.Portal>
+                                    <Popover.Content
+                                      className="filter-popup"
+                                      sideOffset={6}
+                                    >
+                                      <FilterValues
+                                        client={client}
+                                        message={data.message.id}
+                                        developer={developer}
+                                        field={field.key}
+                                        checked={
+                                          query.filters?.[field.key] ?? []
+                                        }
+                                        onToggle={(value, checked) =>
+                                          setQuery((q) => ({
+                                            ...q,
+                                            page: 0,
+                                            target: undefined,
+                                            timestamp: undefined,
+                                            filters: {
+                                              ...q.filters,
+                                              [field.key]: checked
+                                                ? [
+                                                    ...(q.filters?.[
+                                                      field.key
+                                                    ] ?? []),
+                                                    value,
+                                                  ]
+                                                : (
+                                                    q.filters?.[field.key] ?? []
+                                                  ).filter((v) => v !== value),
+                                            },
+                                          }))
+                                        }
+                                      />
+                                    </Popover.Content>
+                                  </Popover.Portal>
+                                </Popover.Root>
+                              )}
                           </th>
                         ))}
                       </tr>

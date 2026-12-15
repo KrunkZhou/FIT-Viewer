@@ -66,6 +66,12 @@ export class MapTrack {
     let offset = 0;
     for (const block of this.blocks) {
       const length = Math.min(BLOCK_SIZE, this.length - offset);
+      index.spatial.add(
+        route,
+        block.lat.subarray(0, length),
+        block.lon.subarray(0, length),
+        block.record.subarray(0, length),
+      );
       await index.addColumns(
         block.time.subarray(0, length),
         block.record.subarray(0, length),

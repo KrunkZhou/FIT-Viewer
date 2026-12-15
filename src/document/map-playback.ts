@@ -6,6 +6,7 @@ import type {
 } from "../model";
 import type { FitDocument } from "./document";
 import { positionCoordinates } from "./positions";
+import { MapSpatialIndex } from "./map-spatial";
 
 interface Segment {
   route: number;
@@ -26,6 +27,7 @@ function lowerBound(times: Float64Array, target: number): number {
 }
 
 export class MapPlaybackIndex {
+  readonly spatial = new MapSpatialIndex();
   readonly routes: MapPlaybackRoute[] = [];
   private segments: Segment[] = [];
 
